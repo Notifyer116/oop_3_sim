@@ -1,9 +1,11 @@
 #include "analyzer.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <functional>
 #include <istream>
 #include <ostream>
+#include <sstream>
 #include <utility>
 #include <vector>
 
@@ -23,10 +25,38 @@ std::size_t RouteHash::operator()(const Route& route) const {
     return hash(route.method) ^ (hash(route.path) << 1);
 }
 
+bool parseIp(const std::string& text, IpAddress& ip) {
+    std::istringstream parts(text);
+    ip = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (i > 0 && parts.get() != '.') {
+            return false;
+        }
+        int octet;
+        if (!std::isdigit(parts.peek())) {
+            return false;
+        }
+        if (!(parts >> octet) || octet < 0 || octet > 255) {
+            return false;
+        }
+        // Каждый октет занимает 8 бит.
+        ip = (ip << 8) | static_cast<IpAddress>(octet);
+    }
+    return parts.eof();
+}
+
+std::string formatIp(IpAddress ip) {
+    return std::to_string(ip >> 24) + "." +
+           std::to_string((ip >> 16) & 255) + "." +
+           std::to_string((ip >> 8) & 255) + "." +
+           std::to_string(ip & 255);
+}
+
 bool readRequest(std::istream& input, Request& request) {
-    input >> request.ip >> request.method >> request.path
+    std::string ipText;
+    input >> ipText >> request.method >> request.path
           >> request.status >> request.bytes;
-    return !input.fail();
+    return !input.fail() && parseIp(ipText, request.ip);
 }
 
 void addRequest(Statistics& stats, const Request& request) {
@@ -44,18 +74,21 @@ void addRequest(Statistics& stats, const Request& request) {
     ++stats.byRoute[{request.method, request.path}];
 }
 
-using Entry = std::pair<std::string, std::size_t>;
+template <typename Key>
+using Entry = std::pair<Key, std::size_t>;
 
-bool moreRequests(const Entry& left, const Entry& right) {
+template <typename Key>
+bool moreRequests(const Entry<Key>& left, const Entry<Key>& right) {
     if (left.second != right.second) {
         return left.second > right.second;
     }
     return left.first < right.first;
 }
 
-std::vector<Entry> top10(const Counts& counts) {
-    std::vector<Entry> result(counts.begin(), counts.end());
-    std::sort(result.begin(), result.end(), moreRequests);
+template <typename Key>
+std::vector<Entry<Key>> top10(const Counts<Key>& counts) {
+    std::vector<Entry<Key>> result(counts.begin(), counts.end());
+    std::sort(result.begin(), result.end(), moreRequests<Key>);
     if (result.size() > 10) {
         result.resize(10);
     }
@@ -74,14 +107,14 @@ void writeReport(std::ostream& out, const Statistics& stats) {
     out << "\nFirst 10 IPs (set, sorted):\n";
     int shown = 0;
     for (const auto& ip : stats.sortedIps) {
-        out << ip << '\n';
+        out << formatIp(ip) << '\n';
         if (++shown == 10) break;
     }
 
     out << "\nFirst 10 IPs (unordered_set, unspecified order):\n";
     shown = 0;
     for (const auto& ip : stats.seenIps) {
-        out << ip << '\n';
+        out << formatIp(ip) << '\n';
         if (++shown == 10) break;
     }
 
@@ -93,7 +126,7 @@ void writeReport(std::ostream& out, const Statistics& stats) {
     const auto clients = top10(stats.byIp);
     out << "\nTop 10 clients by requests:\n";
     for (const auto& [ip, count] : clients) {
-        out << ip << ' ' << count << '\n';
+        out << formatIp(ip) << ' ' << count << '\n';
     }
 
     // Для вывода упорядочиваем маршруты по пути, затем по методу.
@@ -108,6 +141,6 @@ void writeReport(std::ostream& out, const Statistics& stats) {
     out << "\nResponse bytes for top 5 clients by requests:\n";
     for (std::size_t i = 0; i < clients.size() && i < 5; ++i) {
         const auto& ip = clients[i].first;
-        out << ip << ' ' << stats.bytesByIp.at(ip) << '\n';
+        out << formatIp(ip) << ' ' << stats.bytesByIp.at(ip) << '\n';
     }
 }

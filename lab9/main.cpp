@@ -17,8 +17,18 @@ int main(int argc, char* argv[]) {
     }
 
     Statistics stats;
-    Request request;
-    while (readRequest(input, request)) {
+    std::string line;
+    std::size_t lineNumber = 0;
+    while (std::getline(input, line)) {
+        ++lineNumber;
+        if (line.empty()) continue;
+
+        std::istringstream row(line);
+        Request request;
+        if (!readRequest(row, request)) {
+            std::cerr << "Invalid request or IPv4 address on line " << lineNumber << '\n';
+            return 1;
+        }
         addRequest(stats, request);
     }
     if (input.bad() || !input.eof()) {
